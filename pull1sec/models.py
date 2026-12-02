@@ -127,6 +127,7 @@ class MetaResponse(BaseModel):
     max_filesize_mb: int
     cookie_browsers: list[str]
     audio_formats: list[str]
+    direct_mode: bool = False
 
 
 # ------------------------------------------------------------------- auth

@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
+import mimetypes
+import os
 import shutil
 import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask
 
 from . import __version__
 from .auth import (
@@ -25,7 +30,7 @@ from .auth import (
     Session,
 )
 from .config import SUPPORTED_COOKIE_BROWSERS, settings
-from .downloader import AUDIO_CODECS, probe, run_download
+from .downloader import AUDIO_CODECS, download_direct, probe, run_download
 from .errors import (
     AuthSetupRequiredError,
     BadCredentialsError,
@@ -189,10 +194,15 @@ def _same_origin(request: Request) -> bool:
     return urlsplit(origin).netloc == host
 
 
-def require_session(request: Request) -> Session:
+def require_session(request: Request) -> Session | None:
     """Dependency for every endpoint that is not the login handshake."""
     if request.method not in SAFE_METHODS and not _same_origin(request):
         raise UnauthorizedError("That request came from another site.")
+
+    if not settings.require_auth:
+        # Explicitly opened deployment (for example behind an external access
+        # layer such as Vercel Deployment Protection).
+        return None
 
     token = request.cookies.get(SESSION_COOKIE)
     session = auth.resolve_session(token)
@@ -221,6 +231,8 @@ async def health() -> dict[str, Any]:
 @api.get("/auth/me", response_model=AuthStateResponse)
 async def auth_me(request: Request) -> AuthStateResponse:
     """Public: tells the SPA whether to show the login screen."""
+    if not settings.require_auth:
+        return AuthStateResponse(authenticated=True, configured=True, username="local")
     session = auth.resolve_session(request.cookies.get(SESSION_COOKIE))
     if session is None:
         return AuthStateResponse(authenticated=False, configured=auth.configured)
@@ -351,6 +363,7 @@ async def meta() -> MetaResponse:
         max_filesize_mb=settings.max_filesize_mb,
         cookie_browsers=list(SUPPORTED_COOKIE_BROWSERS),
         audio_formats=list(AUDIO_CODECS[:4]),
+        direct_mode=settings.direct_mode,
     )
 
 
@@ -409,6 +422,70 @@ async def download_endpoint(payload: DownloadRequest) -> DownloadResponse:
     )
     manager.start(job)
     return DownloadResponse(job=JobView(**job.snapshot()))
+
+
+@api.get("/direct")
+async def direct_download(
+    url: str = Query(min_length=8, max_length=2048),
+    mode: str = Query(default="video", pattern="^(video|audio)$"),
+    height: int | None = Query(default=None, ge=144, le=4320),
+    audio_format: str = Query(default="mp3", max_length=16),
+    _: Any = Depends(require_session),
+) -> FileResponse:
+    """Download synchronously and stream the file back in this response.
+
+    Stateless by design: no job directory, no in-memory map, nothing that has to
+    survive until the next request. Enable with ``PULL1SEC_DIRECT_MODE=1``.
+    """
+    if not settings.direct_mode:
+        raise MediaUnavailableError(
+            "Direct downloads are disabled on this server.", code="direct_disabled"
+        )
+
+    try:
+        url = guard_url(url, allow_private_hosts=settings.allow_private_hosts)
+    except InvalidURLError as exc:
+        raise MediaUnavailableError(str(exc), code="invalid_url") from exc
+
+    out_dir = settings.download_dir / f"direct-{uuid.uuid4().hex}"
+    cookies_file: str | None = None
+    raw_cookies = os.getenv("PULL1SEC_COOKIES_B64", "").strip()
+    if raw_cookies:
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            cookie_path = out_dir / "cookies.txt"
+            cookie_path.write_bytes(base64.b64decode(raw_cookies))
+            cookies_file = str(cookie_path)
+        except Exception:  # noqa: BLE001
+            log.warning("ignoring invalid PULL1SEC_COOKIES_B64", exc_info=True)
+
+    try:
+        path = await asyncio.to_thread(
+            download_direct,
+            url,
+            settings=settings,
+            out_dir=out_dir,
+            mode=mode,
+            height=height,
+            audio_format=audio_format,
+            cookies_file=cookies_file,
+        )
+    except Pull1secError:
+        shutil.rmtree(out_dir, ignore_errors=True)
+        raise
+    except Exception as exc:  # noqa: BLE001
+        shutil.rmtree(out_dir, ignore_errors=True)
+        log.exception("direct download failed")
+        raise MediaUnavailableError(f"Unexpected error: {exc}", code="internal_error") from exc
+
+    mimetype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    return FileResponse(
+        path,
+        filename=path.name,
+        media_type=mimetype,
+        headers={"X-Filename": quote(path.name)},
+        background=BackgroundTask(shutil.rmtree, out_dir, True),
+    )
 
 
 @protected.get("/jobs", response_model=list[JobView])

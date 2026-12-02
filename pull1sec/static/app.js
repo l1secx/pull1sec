@@ -182,6 +182,7 @@ const state = {
   streams: new Map(),
   username: null,
   me: null,
+  meta: null,
 };
 
 const el = {
@@ -668,6 +669,41 @@ async function startDownload() {
   el.download.disabled = true;
 
   try {
+    if (state.meta?.direct_mode) {
+      const params = new URLSearchParams({
+        url: state.media.webpage_url || el.url.value.trim(),
+        mode: state.mode,
+        audio_format: el.audioFormat.value || "mp3",
+      });
+      if (!audio && el.quality.value) params.set("height", el.quality.value);
+
+      setStatus(t("job.downloading"));
+      const response = await fetch(`/api/direct?${params}`, {
+        credentials: "same-origin",
+      });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw new Error(payload?.error?.message || `HTTP ${response.status}`);
+      }
+
+      const blob = await response.blob();
+      let filename = "download";
+      try {
+        filename = decodeURIComponent(response.headers.get("x-filename") || "download");
+      } catch {
+        /* keep the fallback name */
+      }
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+      setStatus(t("status.started"));
+      return;
+    }
+
     const payload = await api("/api/download", {
       method: "POST",
       body: {
@@ -722,6 +758,14 @@ async function restoreJobs() {
 async function loadMeta() {
   try {
     const [meta, health] = await Promise.all([api("/api/meta"), api("/api/health")]);
+    state.meta = meta;
+
+    // On a stateless host (direct mode) the server has no browser profile to
+    // read cookies from, so keep the option out of the way.
+    if (meta.direct_mode) {
+      const advanced = el.cookies.closest("details.advanced");
+      if (advanced) advanced.hidden = true;
+    }
 
     // Built in one pass: prepending later would leave the first option selected.
     const off = document.createElement("option");

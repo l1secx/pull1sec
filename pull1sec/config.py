@@ -110,6 +110,11 @@ class Settings:
     #: Refuse to serve on a network interface when no account exists. Overriding
     #: this exposes the whole API to anyone on the LAN.
     require_auth: bool = field(default_factory=lambda: _env_bool("REQUIRE_AUTH", True))
+
+    #: Serve each download inside the request that asked for it instead of
+    #: queueing a background job. Needed on hosts without sticky routing or a
+    #: shared filesystem (for example a Vercel container service).
+    direct_mode: bool = field(default_factory=lambda: _env_bool("DIRECT_MODE", False))
     #: Remember-me lifetime for a browser login.
     session_ttl_seconds: int = field(
         default_factory=lambda: _env_int("SESSION_TTL", SESSION_TTL_PERSISTENT)

@@ -416,6 +416,73 @@ def _resolve_output_path(info: dict[str, Any] | None, out_dir: Path) -> Path | N
     return max(files, key=lambda path: path.stat().st_mtime)
 
 
+def download_direct(
+    url: str,
+    *,
+    settings: Settings,
+    out_dir: Path,
+    mode: str = "video",
+    height: int | None = None,
+    audio_format: str = "mp3",
+    cookies_file: str | None = None,
+) -> Path:
+    """Download ``url`` inside the current request and return the file.
+
+    Unlike :func:`run_download` this keeps no state between requests, so it also
+    works on hosts that route every request to a different instance.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    logger = _CaptureLogger()
+    ydl_opts = _base_opts(settings, logger)
+    if cookies_file:
+        ydl_opts["cookiefile"] = str(cookies_file)
+    ydl_opts.update(
+        {
+            "outtmpl": {"default": "%(title).150B [%(id)s].%(ext)s"},
+            "paths": {"home": str(out_dir), "temp": str(out_dir)},
+            "format": build_format_selector(mode, height),
+            "overwrites": True,
+        }
+    )
+
+    if mode == "audio":
+        ydl_opts["postprocessors"] = [
+            {
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": audio_format,
+                "preferredquality": "192" if audio_format == "mp3" else "0",
+            },
+            {"key": "FFmpegMetadata", "add_metadata": True},
+        ]
+        ydl_opts["keepvideo"] = False
+    else:
+        ydl_opts["merge_output_format"] = "mp4"
+        ydl_opts["postprocessors"] = [{"key": "FFmpegMetadata", "add_metadata": True}]
+
+    if settings.max_filesize_mb > 0:
+        ydl_opts["max_filesize"] = settings.max_filesize_mb * 1024 * 1024
+
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+    except (UnsupportedError, ExtractorError, DownloadError) as exc:
+        raise _to_pull1sec_error(_select_error_message(exc, logger)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise _to_pull1sec_error(str(exc)) from exc
+
+    if info and info.get("_type") == "playlist":
+        entries = [entry for entry in (info.get("entries") or []) if entry]
+        info = entries[0] if entries else info
+
+    file_path = _resolve_output_path(info, out_dir)
+    if file_path is None:
+        raise MediaUnavailableError(
+            "The download finished but no file was produced.", code="no_output"
+        )
+    return file_path
+
+
 # ---------------------------------------------------------------------- hooks
 
 
