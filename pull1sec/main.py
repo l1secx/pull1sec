@@ -377,16 +377,18 @@ async def probe_endpoint(payload: ProbeRequest) -> ProbeResponse:
     except InvalidURLError as exc:
         raise MediaUnavailableError(str(exc), code="invalid_url") from exc
 
+    probe_kwargs: dict[str, Any] = {
+        "settings": settings,
+        "cookies_from_browser": payload.cookies_from_browser,
+    }
+    if payload.yt_client:
+        probe_kwargs["yt_client"] = payload.yt_client
+    if payload.impersonate:
+        probe_kwargs["impersonate"] = payload.impersonate
+
     try:
         info = await asyncio.wait_for(
-            asyncio.to_thread(
-                probe,
-                url,
-                settings=settings,
-                cookies_from_browser=payload.cookies_from_browser,
-                yt_client=payload.yt_client,
-                impersonate=payload.impersonate,
-            ),
+            asyncio.to_thread(probe, url, **probe_kwargs),
             timeout=settings.probe_timeout + 15,
         )
     except asyncio.TimeoutError as exc:
