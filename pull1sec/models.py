@@ -18,6 +18,9 @@ CookieBrowser = Literal[
 class ProbeRequest(BaseModel):
     url: str = Field(min_length=1, max_length=2048)
     cookies_from_browser: CookieBrowser | None = None
+    #: Optional overrides used to diagnose sites that block datacenter IPs.
+    yt_client: str | None = Field(default=None, max_length=64)
+    impersonate: str | None = Field(default=None, max_length=32)
 
     @field_validator("url")
     @classmethod

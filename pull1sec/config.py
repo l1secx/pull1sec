@@ -115,6 +115,17 @@ class Settings:
     #: queueing a background job. Needed on hosts without sticky routing or a
     #: shared filesystem (for example a Vercel container service).
     direct_mode: bool = field(default_factory=lambda: _env_bool("DIRECT_MODE", False))
+
+    #: yt-dlp YouTube player client(s), comma separated. Useful on hosts whose
+    #: IP ranges YouTube flags as bots (for example datacenter IPs).
+    ytdlp_client: str = field(
+        default_factory=lambda: os.getenv(f"{ENV_PREFIX}YTDLP_CLIENT", "").strip()
+    )
+
+    #: yt-dlp TLS impersonation target (needs the curl-cffi extra).
+    ytdlp_impersonate: str = field(
+        default_factory=lambda: os.getenv(f"{ENV_PREFIX}IMPERSONATE", "").strip()
+    )
     #: Remember-me lifetime for a browser login.
     session_ttl_seconds: int = field(
         default_factory=lambda: _env_int("SESSION_TTL", SESSION_TTL_PERSISTENT)

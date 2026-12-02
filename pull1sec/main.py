@@ -384,6 +384,8 @@ async def probe_endpoint(payload: ProbeRequest) -> ProbeResponse:
                 url,
                 settings=settings,
                 cookies_from_browser=payload.cookies_from_browser,
+                yt_client=payload.yt_client,
+                impersonate=payload.impersonate,
             ),
             timeout=settings.probe_timeout + 15,
         )
@@ -430,6 +432,8 @@ async def direct_download(
     mode: str = Query(default="video", pattern="^(video|audio)$"),
     height: int | None = Query(default=None, ge=144, le=4320),
     audio_format: str = Query(default="mp3", max_length=16),
+    yt_client: str | None = Query(default=None, max_length=64),
+    impersonate: str | None = Query(default=None, max_length=32),
     _: Any = Depends(require_session),
 ) -> FileResponse:
     """Download synchronously and stream the file back in this response.
@@ -469,6 +473,8 @@ async def direct_download(
             height=height,
             audio_format=audio_format,
             cookies_file=cookies_file,
+            yt_client=yt_client,
+            impersonate=impersonate,
         )
     except Pull1secError:
         shutil.rmtree(out_dir, ignore_errors=True)

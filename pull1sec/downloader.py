@@ -52,8 +52,14 @@ class _CaptureLogger:
         del self.errors[:-10]
 
 
-def _base_opts(settings: Settings, logger: _CaptureLogger) -> dict[str, Any]:
-    return {
+def _base_opts(
+    settings: Settings,
+    logger: _CaptureLogger,
+    *,
+    yt_client: str | None = None,
+    impersonate: str | None = None,
+) -> dict[str, Any]:
+    opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
@@ -66,6 +72,18 @@ def _base_opts(settings: Settings, logger: _CaptureLogger) -> dict[str, Any]:
         "ignoreerrors": False,
         "no_color": True,
     }
+
+    client = (yt_client or settings.ytdlp_client).strip()
+    if client and client != "default":
+        opts["extractor_args"] = {
+            "youtube": {"player_client": [part.strip() for part in client.split(",") if part.strip()]}
+        }
+
+    target = (impersonate or settings.ytdlp_impersonate).strip()
+    if target and target != "none":
+        opts["impersonate"] = target
+
+    return opts
 
 
 def _cookies_opts(cookies_from_browser: str | None) -> dict[str, Any]:
@@ -209,10 +227,12 @@ def probe(
     *,
     settings: Settings,
     cookies_from_browser: str | None = None,
+    yt_client: str | None = None,
+    impersonate: str | None = None,
 ) -> dict[str, Any]:
     """Fetch metadata for ``url`` without downloading anything."""
     logger = _CaptureLogger()
-    opts = _base_opts(settings, logger)
+    opts = _base_opts(settings, logger, yt_client=yt_client, impersonate=impersonate)
     opts.update(_cookies_opts(cookies_from_browser))
     opts.update({"skip_download": True, "extract_flat": False})
 
@@ -425,6 +445,8 @@ def download_direct(
     height: int | None = None,
     audio_format: str = "mp3",
     cookies_file: str | None = None,
+    yt_client: str | None = None,
+    impersonate: str | None = None,
 ) -> Path:
     """Download ``url`` inside the current request and return the file.
 
@@ -434,7 +456,7 @@ def download_direct(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     logger = _CaptureLogger()
-    ydl_opts = _base_opts(settings, logger)
+    ydl_opts = _base_opts(settings, logger, yt_client=yt_client, impersonate=impersonate)
     if cookies_file:
         ydl_opts["cookiefile"] = str(cookies_file)
     ydl_opts.update(
